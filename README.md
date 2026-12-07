@@ -1,364 +1,85 @@
-# 做市模拟器（第 0 步）
+# Market-Making Simulator: Avellaneda–Stoikov, Adverse Selection, RL
 
-围绕中间价双边挂单，赚价差，同时控制库存风险和逆向选择风险。只依赖 numpy + matplotlib（测试用 pytest）。
+A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which is a negative expected value per fill and is fixed only by pricing it into the spread; and the RL agent's +7.8 reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
 
-## 环境
+Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m pytest -q            # 自检
-.venv/bin/python experiments/m3_fixed_spread.py
-.venv/bin/python experiments/m5_compare.py
-.venv/bin/python experiments/m6_adverse_selection.py
-.venv/bin/python experiments/m7_env_demo.py
-.venv/bin/python experiments/rl1_q_learning.py   # RL 做市：训练 + 评估，约 3 分钟（10 核并行）
-.venv/bin/python play.py                         # 人机对战做市小游戏
-python data/download_binance.py                  # 真实数据校准：先下载币安逐笔成交（约 60 MB，不提交）
-.venv/bin/python experiments/calibrate_real.py   # 再校准参数、测 markout、重跑 M5，约 15 秒
-```
+## Model
 
-## 进度
+- Mid price: arithmetic random walk, $S_{t+1} = S_t + \sigma\sqrt{\Delta t}\,\varepsilon_t$.
+- Fills: each side fills independently each step with probability $\lambda(\delta)\Delta t$, $\lambda(\delta) = A e^{-k\delta}$, one unit per fill.
+- Parameters from the paper: $S_0=100$, $\sigma=2$, $\Delta t=0.005$, 200 steps ($T=1$), $A=140$, $k=1.5$.
+- PnL is mark-to-market (cash + $q \cdot S$). "Sharpe" = mean / std of terminal PnL across paths (not annualised).
+- Adverse selection (`InformedMarket`): each fill is informed with probability π; the mid then jumps permanently by κ against the market maker. Expected cost per fill $c = \pi\kappa$.
 
-| 阶段 | 状态 | 位置 |
-|---|---|---|
-| M1 价格过程 | ✅ 完成，方差自检通过 | `mm_sim/market.py` · `tests/test_market.py` |
-| M2 成交模型 λ(δ)=Ae^{-kδ} | ✅ 完成，成交率自检通过 | `mm_sim/market.py` · `tests/test_market.py` |
-| M3 固定价差 + 会计 | ✅ 完成，结果见下 | `strategies.FixedSpread` · `simulator.run` · `experiments/m3_fixed_spread.py` |
-| M4 Avellaneda–Stoikov | ✅ 完成，4 个性质测试通过 | `strategies.AvellanedaStoikov` · `tests/test_strategies.py` |
-| M5 蒙特卡洛 + γ 扫描 | ✅ 完成，结果见下 | `experiments/m5_compare.py` |
-| M6 逆向选择 | ✅ 完成，结果见下 | `market.InformedMarket` · `strategies.Widened` · `experiments/m6_adverse_selection.py` |
-| M7 RL 环境 | ✅ 完成，8 个接口测试通过 | `mm_sim/env.py` · `tests/test_env.py` · `experiments/m7_env_demo.py` |
-| RL 做市 agent | ✅ 完成，结果见文末 | `mm_sim/rl.py` · `mm_sim/dp.py` · `mm_sim/vec_env.py` · `experiments/rl1_q_learning.py` |
+## Core results
 
-## 约定
-
-- 全部向量化：一次 `run()` 同时跑 n_paths 条路径。
-- 策略接口：`quote(t, S, q, params) -> (delta_bid, delta_ask)`，NaN 表示该侧不挂单。
-- 每步顺序：按 S_t 报价 → 两侧独立判成交（各 1 单位）→ 更新现金/库存 → 价格走到 S_{t+1}。
-- `MarketParams` 默认值取自 A-S 论文：S0=100, σ=2, Δt=0.005, 200 步, A=140, k=1.5。
-- "夏普"指终点 PnL 跨路径的 均值/标准差，没有年化。
-
-## 关于 M1 自检的公式
-
-S_{t+1} = S_t + σ√Δt·ε 时，终点方差是 **σ²·n_steps·Δt**（σ² × 总时长），
-只有 Δt=1 时才等于 "σ²T（T 为步数）"。测试按前者检验。
-
-## M3 结果（1000 条路径，seed=42）
-
-| δ | 平均 PnL | PnL 标准差 | 夏普 | 平均 \|q_T\| | 平均成交笔数 |
-|---|---|---|---|---|---|
-| 0.25 | 48.1 | 13.7 | 3.50 | 7.9 | 193 |
-| 0.5 | 66.3 | 13.5 | 4.93 | 7.3 | 132 |
-| **0.75** | **68.6** | **13.2** | **5.20** | 6.6 | 91 |
-| 1.0 | 62.6 | 12.7 | 4.95 | 5.7 | 63 |
-| 1.5 | 44.0 | 11.1 | 3.97 | 4.2 | 29 |
-| 2.0 | 27.6 | 9.0 | 3.06 | 2.9 | 14 |
-
-δ=0.75 和 A-S 论文里对称策略的数（均值 68.44、标准差 13.43）基本一致，说明模拟器的口径没问题。
-库存不受控制，终点 |q| 平均 6～8 单位，这部分库存风险就是 M4 要压下去的。
-
-![M3](experiments/figures/m3_fixed_spread.png)
-
-## M5 结果：A-S vs 固定价差（2000 条路径，seed=7）
-
-比较方法和论文一样：固定价差的 δ 取 A-S 在整个时段的平均半价差（γ=0.1 时 δ=0.746），
-两种策略平均挂得一样远，唯一的区别是 A-S 会按库存调整报价。所有策略共用同一组随机数，
-面对的是完全相同的价格路径。
-
-| 策略（γ=0.1） | 平均 PnL | PnL 标准差 | 夏普 | 平均最大回撤 | 平均 \|q_T\| | q_T 标准差 |
-|---|---|---|---|---|---|---|
-| A-S | 65.0 | **6.5** | **9.98** | 1.07 | 2.4 | 3.0 |
-| A-S + q_max=5 | 64.8 | 6.5 | 10.00 | 1.06 | 2.2 | 2.6 |
-| 固定价差 δ=0.746 | **68.3** | 13.2 | 5.19 | 5.62 | 6.6 | 8.3 |
-
-论文 Table 1（γ=0.1）：A-S 64.95 ± 6.52，对称策略 68.44 ± 13.43，和这里一致。
-
-**结论**：A-S 平均少赚约 5%，但标准差减半，夏普几乎翻倍，回撤只有固定价差的 1/5，
-库存集中在 0 附近。γ 扫描下，A-S 的权衡曲线整条位于固定价差曲线的左上方：同样的平均收益，
-A-S 的风险更小。夏普在 γ≈0.1 附近最高；γ 再大，价差太宽、成交太少，收益掉得比风险快。
-
-库存上限 q_max=5 在 γ=0.1 时作用很小，因为 A-S 自己就把库存控制住了。
-A-S 的一个特点：快收盘时 T−t→0，库存惩罚项随之消失，最后几步库存可能重新漂远。
-
-![M5 对比](experiments/figures/m5_compare.png)
-![γ 扫描](experiments/figures/m5_gamma_sweep.png)
-
-## M6 结果：逆向选择（2000 条路径，seed=11）
-
-模型（`InformedMarket`）：每笔成交以概率 π 来自知情交易者，成交后价格永久地朝对你不利的方向跳 κ
-（知情者买走你的卖单 → 价格 +κ；卖给你 → 价格 −κ）。每笔成交的期望"被收割"成本是 c = π·κ，
-单笔期望利润从 δ 变成 δ − c。基准设定 π=0.5、κ=2，c=1.0。
-
-PnL 拆成两部分：**价差收入** Σδ（成交那一刻相对中间价赚到的钱），以及**持仓盯市** Σ q·ΔS。
-
-| 策略（π=0.5, κ=2） | 平均 PnL | 标准差 | 夏普 | 价差收入 | 持仓盯市 | 成交笔数 |
-|---|---|---|---|---|---|---|
-| 固定 δ=0.746 | **−4.0** | 79.4 | −0.05 | 68.2 | −72.2 | 91 |
-| A-S γ=0.1 | 23.1 | 16.3 | 1.41 | 64.8 | −41.7 | 97 |
-| A-S + c（两侧各加宽 1.0） | 23.1 | **9.9** | **2.33** | 36.2 | −13.1 | 22 |
-| 固定 δ = c + 1/k = 1.67 | 16.4 | 23.5 | 0.70 | 38.2 | −21.9 | 23 |
-
-没有知情交易者时（π=0），前两行分别是 67.8 ± 13.8 和 64.8 ± 6.8。
-
-**结论：为什么只管库存不够**
-
-1. **固定价差从赚钱变成亏钱。** 价差收入一分没少（仍然约 68），但每次成交之后价格都朝不利方向走，
-   持仓盯市亏掉了 72。在 π 扫描图上，固定价差在 π≈0.45 时跌破 0。
-2. **库存和逆向选择是两种不同的风险。** 库存风险是**方差**问题：价格随机波动，持仓越多波动越大。
-   A-S 的报价偏斜就是用来压这个方差的。逆向选择是**均值**问题：每笔成交本身的期望价值为负（−c），
-   和你持有多少库存无关。A-S 只看 q，所以照样按原来的宽度挂单，夏普从 9.5 掉到 1.4。
-3. **解决办法是把 c 直接加进报价。** 对固定价差，最大化 (δ−c)·e^{−kδ} 得到 δ* = c + 1/k：
-   最优半价差正好向外平移 c。δ 扫描图里最优点从 0.67 右移到约 1.5（略小于 1.67，是因为同一步里
-   买卖两边都成交时，两次冲击会互相抵消）。A-S + c 的平均收益不变，但标准差从 16.3 降到 9.9。
-   π 越大（扫描图右端），加宽的优势越明显。
-
-**模型局限（需要注意）：** 在这个模型里，价格往哪边跳由哪一侧成交决定，而且知情者和普通交易者一样，
-会被你挂得更近的报价吸引。A-S 多头时把卖单挂近 → 卖单成交更多 → 价格更多地往上跳 →
-剩下的多头库存反而赚钱。所以 A-S 在这里亏得比固定价差少，有一部分是模型设定造成的。
-真实的知情交易者先知道价格方向才来交易，方向和你的库存无关，这时库存偏斜就帮不上这个忙。
-
-![M6](experiments/figures/m6_adverse_selection.png)
-
-## M7：RL 环境（`mm_sim/env.py`）
-
-```python
-from mm_sim import MarketMakingEnv, InformedMarket, rollout, AvellanedaStoikov
-
-env = MarketMakingEnv(inventory_penalty=0.01, q_max=10,
-                      market=InformedMarket.factory(0.5, 2.0))   # market 可省略
-obs = env.reset(seed=0)                     # [q, (T-t)/T, 近期波动]
-obs, reward, done = env.step([0.8, 0.6])    # (delta_bid, delta_ask)，NaN = 不挂这一侧
-```
-
-- **观测**：库存 q、剩余时间占比、近期波动（最近 `vol_window` 步中间价变化的标准差 / √Δt，
-  和 σ 同一量纲；不到 2 步时用 σ）。
-- **动作**：两侧挂单离中间价的距离。设了 `q_max` 时，到上限的那一侧会被强制撤单。
-- **奖励**：ΔPnL − φ·q²（φ = `inventory_penalty`）。φ=0 时一整个 episode 的奖励之和 = 终点 PnL。
-- `env.strategy_action(strategy)` 把现有策略变成 action，可以拿 A-S 当基准或做模仿学习；
-  `rollout(env, policy, seed)` 跑完一整个 episode。
-- 随机数的消耗顺序和 `simulator.run` 完全一样：同一个 seed 下 env 和模拟器逐步一致（有测试）。
-
-基准（φ=0.01，200 个 episode，`experiments/m7_env_demo.py`）：
-
-| policy | 普通市场 奖励 | 普通市场 PnL | 有知情者 奖励 | 有知情者 PnL |
-|---|---|---|---|---|
-| 随机 δ∈[0,2] | −13.2 ± 67.4 | 49.9 | −85.5 ± 147.7 | −17.7 |
-| 固定 δ=0.75 | 2.3 ± 82.9 | 67.8 | −63.4 ± 142.9 | −0.6 |
-| A-S γ=0.1 | **61.0 ± 7.1** | 64.6 | **19.4 ± 17.2** | 23.4 |
-
-库存惩罚让不管库存的策略奖励大幅下降，所以 RL 训练出来的 policy 至少要超过 A-S 这条线。
-
-## RL 做市（并行线）：表格 double Q-learning
-
-在 M7 的 `MarketMakingEnv` 上训练 agent，奖励口径和 M7 基准表完全相同（φ=0.01，无 q_max）。
-普通市场和知情交易者市场（π=0.5, κ=2, c=πκ=1）各自独立训练 5 个种子。
-
-```bash
-.venv/bin/python experiments/rl1_q_learning.py              # 训练 + 评估 + 出图
-.venv/bin/python experiments/rl1_q_learning.py --eval-only  # 复用 experiments/results/rl/ 里训练好的表
-```
-
-**设置**
-
-- **动作**：买卖两侧各从 {0.2, 0.5, 0.8, 1.2, 1.7, 2.4} 里选一个距离，共 36 个离散动作。
-- **状态**：(时间桶, 库存)，时间分 20 桶（每桶 10 步），库存截断到 ±12。观测里的近期波动不用：
-  普通市场里它恒在 σ 附近，知情市场里它只反映已经发生的永久跳动，对未来没有预测力。
-- **算法**：表格 double Q-learning，500 个 episode 同步推进（`VecMarketMakingEnv`，n_envs=1 时与原环境
-  逐步一致，有测试），每个种子 1500 批 = 75 万个 episode，单个种子约 2.5 分钟。
-- **评估**：测试种子 100000–100999（训练和验证都没用过），所有策略用同一组种子，走原来的
-  `MarketMakingEnv` 代码路径。另外用 `mm_sim/dp.py` 算出每个确定性策略的**精确期望奖励**，没有蒙特卡洛噪声。
-- **理论上限**：这个环境的单步期望奖励有闭式解，所以可以用动态规划精确求出同一动作网格上的最优策略
-  （`DPPolicy`，已用蒙特卡洛核对）。它用到了模型本身，不是 RL 对手，只用来判断 agent 离最优还差多少，
-  以及结果是否「好得可疑」。
-
-### 结果（测试集 1000 个 episode；agent 一行是 5 个训练种子的平均）
-
-**普通市场**
-
-| 策略 | 奖励 均值 ± 标准差 | PnL 均值 ± 标准差 | 精确期望奖励 | 平均 \|q_T\| | 成交笔数 |
-|---|---|---|---|---|---|
-| 随机 δ∈[0,2] | −23.1 ± 83.5 | 49.9 ± 13.5 | — | 6.7 | 89 |
-| 固定 δ=0.75 | −1.8 ± 81.8 | 68.6 ± 13.4 | −2.4 | 6.6 | 91 |
-| A-S γ=0.1 | 61.3 ± 6.6 | 65.2 ± 6.5 | 61.0 | 2.3 | 97 |
-| **Q-learning agent** | **61.2 ± 6.3** | 64.8 ± 6.3 | **60.9**（种子间 60.8–61.2） | 1.1 | 104 |
-| DP 最优（已知模型，同一动作网格） | 62.2 ± 6.4 | 65.4 ± 6.5 | 62.0 | 1.2 | 97 |
-
-**有知情交易者（π=0.5, κ=2）**
-
-| 策略 | 奖励 均值 ± 标准差 | PnL 均值 ± 标准差 | 精确期望奖励 | 平均 \|q_T\| | 成交笔数 |
-|---|---|---|---|---|---|
-| 随机 δ∈[0,2] | −95.5 ± 144.9 | −21.9 ± 76.8 | — | 6.8 | 89 |
-| 固定 δ=0.75 | −78.4 ± 140.7 | −4.9 ± 74.7 | −72.6 | 6.9 | 91 |
-| A-S γ=0.1 | 19.4 ± 16.7 | 23.3 ± 16.3 | 18.8 | 2.3 | 97 |
-| A-S + c（两侧各加宽 1.0） | 19.4 ± 10.6 | 23.0 ± 10.0 | 19.6 | 1.8 | 22 |
-| **Q-learning agent** | **27.2 ± 9.0** | 28.8 ± 9.0 | **27.4**（种子间 27.0–27.7） | 0.6 | 53 |
-| DP 最优（已知模型，同一动作网格） | 29.2 ± 10.7 | 32.0 ± 10.8 | 29.4 | 0.4 | 57 |
-
-5 个训练种子的测试奖励均值：普通市场 **61.20 ± 0.19**，知情市场 **27.22 ± 0.26**（种子间标准差）。
-同一组测试种子上和 A-S 的配对差：普通市场 −0.14（各种子 −0.33 到 +0.17，标准误约 0.13）；
-知情市场 +7.8（各种子 +7.5 到 +8.2，标准误约 0.5）。
-
-![训练曲线](experiments/figures/rl_training_curves.png)
-
-训练曲线是每 50 批在固定验证集（seed 20000，1000 个 episode）上的贪心策略平均奖励，水平线是精确期望奖励。
-5 个种子都在约 2.5 万个 episode 内越过 A-S（知情市场）或到达 A-S 附近（普通市场），之后的波动来自 ε 探索和
-步长，后期步长变小后收敛。验证集只有一组种子，所以曲线整体水平和精确值之间差一个共同的抽样误差
-（知情市场曲线末端约 28.3，精确值 27.4，约 3 个标准误）。
-
-### 结果是否可信
-
-- **普通市场：和 A-S 持平，没有超过。** DP 算出的最优值只比 A-S 高 1.0（62.0 vs 61.0），A-S 已经很接近最优。
-  agent 的精确值 60.9，测试集配对差 −0.14 ± 0.13，属于「做到和 A-S 一样」，不是「超过 A-S」。
-- **知情市场：比 A-S 高 7.8，但低于理论上限 29.4。** 有 DP 上限兜底，这个改进不是评估漏洞：
-  agent 用的动作网格上，最好也只能到 29.4。
-- **但这 7.8 里有很大一部分来自模型本身的特性，不是真实市场里能拿到的钱。** 原环境里，知情者成交后价格的
-  跳动方向取决于哪一侧成交，而哪一侧成交由你的报价决定（M6「模型局限」）。多头时把卖单挂近，卖单成交后
-  价格上跳，剩下的多头反而赚钱。为了量化这一点，`dp.py` 里加了一个对照模型（`flat_cost=True`）：每笔成交
-  固定损失 c，和库存方向无关，更接近「知情者先知道方向再来」的真实情况。
-
-  | 精确期望奖励 | 原环境模型 | 对照模型（每笔固定成本 c） |
-  |---|---|---|
-  | DP 最优（各自重新求解） | 29.4 | 11.4 |
-  | A-S | 18.8 | −36.0 |
-  | A-S + c | 19.6 | **10.9** |
-  | Q-learning agent（在原环境训练） | **27.4** | −1.4 |
-
-  在对照模型里，最优的空仓半价差是 1.70（理论值 c + 1/k = 1.67），A-S + c 几乎就是最优；
-  而在原环境里训练出来的 agent 表现很差。也就是说，**agent 学会的是利用这个模拟器的规则**，
-  这正是 RL 在模拟器上训练的典型风险：策略只对训练它的模型成立。
-  文档预期的「接近 A-S + c」，在对照模型里成立；在原环境里，最优策略本来就和 A-S + c 不一样。
-
-### agent 学到的报价规律
-
-![报价规律](experiments/figures/rl_policy.png)
-
-偏斜 = (δb − δa)/2，大于 0 表示买单挂得更远、卖单挂得更近（想卖出）。数字取 t=100、5 个种子的平均。
-
-1. **库存越多，卖价越近、买价越远。** 普通市场里偏斜随库存近似线性增长，|q|≤3 内斜率 0.14/单位
-   （DP 最优 0.17，A-S 在 t=100 时是 γσ²(T−t)=0.20）。agent 的偏斜比 A-S 温和，和 DP 一致：
-   在 φq² 这个奖励下，最优的库存惩罚比 A-S 的 γ=0.1 隐含的弱一些。结果是终点库存 |q_T| 只有 1.1（A-S 2.3），
-   成交笔数反而更多（104 vs 97）。
-2. **知情者越多，价差越宽。** 空仓时的半价差：普通市场 0.71（DP 0.80，A-S 0.75），
-   知情市场 1.12（DP 1.20），比 A-S（0.75）宽约 0.4，但比 A-S + c（1.75）窄得多。成交笔数从 104 降到 53。
-3. **知情市场里偏斜更陡。** 斜率 0.31/单位（DP 0.21，A-S 0.20）。|q|=1–3 时 agent 把近侧报价压得比 DP 还低，
-   就是上面说的利用同侧跳动来平仓。DP 在这些状态上也偏斜，但没有那么陡。
-4. **报价几乎不随时间变。** 最优报价在收盘前约 15 步之前基本不变（DP 可以验证），agent 学到的也是平的。
-   DP 在知情市场的最后一两步会把空仓价差拉到 1.7（马上收盘，库存再也用不上，不值得再承担逆向选择）；
-   agent 的最后一个时间桶覆盖最后 10 步，分不出这一两步，没有学到这一点。
-
-### 调参过程（哪些做法不行）
-
-超参数用训练种子 0 和 DP 精确值挑选，测试种子从头到尾只用了一次。这相当于用了无限大的验证集，
-是只有模拟器才有的便利，记在这里。
-
-| 尝试 | 普通市场 | 知情市场 | 问题 |
+| Question | Setup | Result | Reference |
 |---|---|---|---|
-| 单表 Q-learning，γ=1，10 步一个时间桶 | 约 45 后崩到 0 以下 | 始终为负 | 时间桶内自举 + ε 变小后不稳定 |
-| 单表，γ=1，200 个时间片 | 52.6 | −30 | Q(t=0) 只有 27，真实值 62：200 步自举，小步长下滞后太大 |
-| **double Q**，γ=1，200 个时间片 | 56.2 | 20.3 | max 高估消失，知情市场第一次变正 |
-| double Q，**γ=0.95**，20 个时间桶，步长 cnt/(cnt+k)、k 从 5 升到 200 | 59.8 | 25.3 | 值估计校准（Q≈0.31/(1−γ)），但策略在 q≈0 附近有噪声 |
-| 同上，**k 升到 1000**（最终版） | 60.9 | 27.2 | 后期噪声被压住 |
+| Does the simulator match the paper? | A-S γ=0.1 vs symmetric spread with the same average half-spread (δ=0.746); 2000 paths | A-S **65.0 ± 6.5**; symmetric 68.3 ± 13.2 | Paper Table 1: **64.95 ± 6.52**; 68.44 ± 13.43 |
+| What does inventory control buy? | Same run; all strategies share random numbers | Sharpe 9.98 vs 5.19; mean max drawdown 1.07 vs 5.62; mean \|q_T\| 2.4 vs 6.6 | A-S gives up ~5% of mean PnL |
+| Adverse selection (π=0.5, κ=2, c=1) | 2000 paths | Fixed δ=0.746: **−4.0 ± 79.4** (spread captured +68.2, inventory MTM −72.2). A-S: 23.1 ± 16.3. A-S widened by c: 23.1 ± **9.9** | Without informed flow: 67.8 ± 13.8 (fixed), 64.8 ± 6.8 (A-S) |
+| RL vs DP optimum, plain market | Reward = ΔPnL − 0.01·q²; exact expected reward | Q-learning **60.9**; A-S 61.0 | DP optimum on the same action grid: **62.0** |
+| RL vs DP optimum, informed market | Same | Q-learning **27.4**; A-S 18.8; A-S + c 19.6 | DP optimum: **29.4** |
+| Do the RL gains transfer? | Same policies scored under a control model: fixed loss c per fill, independent of inventory direction | Q-learning **−1.4**; A-S + c 10.9 | DP optimum (re-solved): 11.4 |
 
-（表中数字是种子 0 的精确期望奖励或验证集均值，不是测试集结果。）
+Takeaways:
 
-**后续可以做**：(1) 在「知情者方向外生」的市场模型里重新训练，检验 agent 能不能学到 A-S + c；
-(2) 用连续动作（PPO / SAC）去掉动作网格，普通市场的上限从 62.0 变成 62.5；
-(3) 把收盘前最后几步单独作为时间桶。
+1. **Inventory risk is a variance problem; adverse selection is a mean problem.** A-S skews quotes by $q\gamma\sigma^2(T-t)$ to keep inventory near zero, which cuts dispersion but leaves every fill's expected value at δ − c. Under informed flow the fixed spread still captures the same spread (+68.2) and loses it all on inventory marked to market.
+2. **The fix is in the spread, not the skew.** Maximising $(\delta - c)e^{-k\delta}$ gives $\delta^* = c + 1/k$: the optimal half-spread shifts out by exactly c. In the fixed-spread δ sweep the empirical optimum moves from 0.67 to ≈1.5 (slightly below 1.67 because simultaneous bid and ask fills cancel their impacts).
+3. **RL matches A-S where A-S is near-optimal and beats it where the simulator can be exploited.** In the plain market the DP ceiling is only 1.0 above A-S and the agent ties A-S. In the informed market the agent's edge disappears under the control model (−1.4 vs 10.9 for A-S + c), i.e. it learned the simulator's rules.
 
-## 人机对战做市小游戏（`play.py`）
+![A-S vs fixed spread](experiments/figures/m5_compare.png)
 
-你来报价，模拟器撮合，最后在**同一副牌**上和 A-S、固定价差比谁赚得多。用来练面试里的做市游戏。
+*A-S (γ=0.1) vs a fixed spread with the same average half-spread, 2000 paths. Terminal PnL (top left), terminal inventory (top right), inventory paths under identical randomness (bottom left), A-S quote skew following inventory on one path (bottom right).*
+
+![Adverse selection](experiments/figures/m6_adverse_selection.png)
+
+*Informed flow (κ=2). Mean PnL vs informed share π (top left); PnL split into spread captured vs inventory mark-to-market at π=0.5 (top right); fixed-spread mean PnL vs δ, with the optimum shifting from 1/k toward c + 1/k (bottom left); terminal PnL distributions (bottom right).*
+
+## Why the numbers can be trusted
+
+- **Paper replication.** A-S and the symmetric benchmark match Avellaneda–Stoikov Table 1 within Monte Carlo error (65.0 ± 6.5 vs 64.95 ± 6.52).
+- **Common random numbers.** Random draws do not depend on the quotes, so every strategy in a comparison sees identical price paths and fill draws; differences come from the strategy alone.
+- **38 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
+- **Exact values for RL.** `mm_sim/dp.py` computes each deterministic policy's expected reward and the optimal policy by dynamic programming (checked against Monte Carlo), so RL comparisons carry no sampling noise and the DP ceiling rules out an evaluation leak (agent 27.4 < optimum 29.4).
+- **RL evaluation protocol.** 5 training seeds per market (seed-to-seed std of test reward 0.19 plain, 0.26 informed); 1000 held-out test episodes (seeds 100000–100999) used once, identical for all strategies. Paired difference vs A-S: −0.14 (SE ≈ 0.13) plain, +7.8 (SE ≈ 0.5) informed.
+
+## How to reproduce
 
 ```bash
-.venv/bin/python play.py              # 普通市场
-.venv/bin/python play.py --informed   # 有知情交易者（π=0.5, κ=2）
-.venv/bin/python play.py --seed 42    # 重玩指定牌局；--hint 每轮显示 A-S 的报价
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # numpy, matplotlib, pytest
+.venv/bin/python -m pytest -q                                         # 38 tests
 ```
 
-- **规则**：20 轮，每轮报一次买价和卖价，挂 10 步不变；每侧每轮最多成交 3 笔（每笔 1 单位），成交满就撤单。
-  中间价穿过你的旧报价时，那一侧几乎必然成交，成交价就是你的报价。
-- **输入**：`99.4 100.6` 报价格，`d 0.8 0.6` 报离中间价的距离，回车沿用上一轮距离，`-` 表示这一侧不挂，`?` 看 A-S 提示。
-- **同一副牌**：随机数的消耗和报价无关，同一个牌局号下所有对手面对完全相同的随机数（普通市场里价格路径一模一样）。
-- **结算**：最终盈亏拆成价差收入和库存盯市，并给出你的平均半价差、报价随库存的偏斜，和同频率的 A-S 对照。
-- 引擎在 `mm_sim/game.py`（和 `MarketMakingEnv` 逐步一致，有测试），界面在 `play.py`。
-
-**分数参照**（300 局，`experiments/game_benchmarks.py`）：
-
-| 对手 | 普通市场 | 有知情交易者 |
+| Experiment | Command | Output |
 |---|---|---|
-| A-S γ=0.1，每 10 步改价（和你一样） | 48.2 ± 6.8 | −71.2 ± 25.6 |
-| A-S γ=0.1，每步改价（参考） | 64.3 ± 6.9 | 22.9 ± 16.3 |
-| 固定价差 δ=0.75 | 55.1 ± 10.6 | −111.3 ± 143.9 |
-| 固定价差 δ=3.0 | 9.5 ± 5.9 | 2.8 ± 13.6 |
-| A-S 两侧各加宽 2.25（平均 δ≈3） | 9.7 ± 6.1 | 5.0 ± 9.1 |
+| Fixed-spread baseline | `.venv/bin/python experiments/m3_fixed_spread.py` | `experiments/figures/m3_fixed_spread.png` |
+| A-S vs fixed spread, γ sweep | `.venv/bin/python experiments/m5_compare.py` | `m5_compare.png`, `m5_gamma_sweep.png` |
+| Adverse selection | `.venv/bin/python experiments/m6_adverse_selection.py` | `m6_adverse_selection.png` |
+| RL environment baselines | `.venv/bin/python experiments/m7_env_demo.py` | table in terminal |
+| Q-learning: train + evaluate | `.venv/bin/python experiments/rl1_q_learning.py` | `rl_training_curves.png`, `rl_policy.png`; a few minutes on a 10-process pool |
+| Q-learning: re-evaluate without retraining | `.venv/bin/python experiments/rl1_q_learning.py --eval-only` | reuses the Q-tables a training run wrote to `experiments/results/rl/` (not committed; run training first) |
+| Interactive quoting game (human vs A-S) | `.venv/bin/python play.py` (`--informed`, `--seed N`, `--hint`) | terminal game; bot score references: `experiments/game_benchmarks.py` |
+| Real-data calibration (Binance BTCUSDT/ETHUSDT) | `python data/download_binance.py` then `.venv/bin/python experiments/calibrate_real.py` | `calibration_real.png`; ~60 MB of data downloaded to `data/cache/` (not committed) |
 
-两个值得注意的现象：
+Seeds are fixed in each script; a fresh clone reproduces the numbers above exactly. Code: `mm_sim/market.py` (price and fills), `strategies.py` (fixed, A-S, widened), `simulator.py` (vectorised loop), `metrics.py`, `env.py` / `vec_env.py` (gym-style env), `rl.py` (double Q-learning), `dp.py` (exact DP).
 
-1. **改价慢的时候，A-S 不如固定价差**（48.2 vs 55.1）。A-S 的偏斜是为每步都能改价设计的：库存多时它把卖价压到贴近中间价，
-   挂 10 步就会被打满 3 笔，库存从一边甩到另一边。人能打败"同频率的 A-S"，办法是偏斜得温和一些。
-2. **有知情交易者时，改价慢几乎必亏。** 价格跳 2 时，旧报价来不及撤，会被直接穿过。每步改价的 A-S 还能赚 22.9，
-   每 10 步改价的所有策略都在 0 附近或更差，只有报得很宽（δ≈3）才能做到不亏。这个模式能不亏就算好成绩。
+## Real-data calibration
 
-## 用真实数据校准：结论还成不成立？
+Binance spot aggTrades for BTCUSDT and ETHUSDT, 2026-11-28 to 11-30 (4.2M trades); units are bps and seconds. A virtual quote at ref ± δ is re-posted every second (ref = median of the last 5 trade prices; the spread is one tick) and counts as filled when a taker trade reaches it.
 
-数据：币安现货 BTCUSDT、ETHUSDT 逐笔成交（aggTrades），2026-11-28 到 11-30，共 421 万笔。
-`data/download_binance.py` 从官方公开数据站下载并核对校验和；数据本身不提交。代码在 `mm_sim/calibration.py`
-（4 个合成数据测试：已知 A、k 能还原，无信息时 markout 正好等于 δ），实验在 `experiments/calibrate_real.py`。
+- **Parameters.** σ = 0.5–1.0 bps/√s, k = 0.9–1.5 per bp, A = 0.11–0.26 per s. Over a one-hour session, σ√T·k = 49, versus 3 under the paper's parameters: inventory risk dominates spread income.
+- **A-S vs fixed spread holds, more strongly.** Re-running M5 with BTC parameters: Sharpe 6.05 vs 0.67 at γ = 0.001 (paper parameters: 9.98 vs 5.19).
+- **Adverse selection holds, but widening by a constant c does not fix it.** The 10-second markout is −1.2 to −1.7 bps per fill at every δ from 0.25 to 4 bps for both symbols (−0.97 to −1.40 day by day at δ = 1 bp). Re-quoting every 0.1 s or every 10 s instead of every 1 s still loses 1.15–2.33 bps per fill, so the loss does not come from slow re-quoting. In A-S a fill at δ leaves the mid unchanged; in the data the price has to travel δ to reach the quote, then moves about 1.2 bps further. So c(δ) ≈ δ + 1.2 rather than a constant. The constant-c model predicts +91 bps·units/hour at its optimum δ* = 2.09 bps; the data gives −143 at δ = 2 and is negative at every δ.
 
-**方法**：价格单位用基点（bps），时间用秒。每 1 秒在参考价 ± δ 处放一张虚拟挂单，参考价取最近 5 笔成交价的中位数
-（盘口价差只有 1 个价位，BTC 约 0.002 bps）。窗口内有主动单的成交价碰到或越过这个价位，就算成交。
-λ(δ) = −ln(1 − 成交概率) / 窗口长度，在 δ ∈ [0.25, 4] bps 上拟合 log λ = log A − kδ。
-**markout**：成交后 h 秒，按那时的参考价给这笔成交盯市。
+![Real-data calibration](experiments/figures/calibration_real.png)
 
-**校准出的参数**（1 秒窗口）
+*Fill intensity with exponential fit for 0.5 / 1 / 5 s windows (top left); markout vs horizon (top right); expected hourly PnL of a fixed spread, model vs data (bottom left); A-S vs fixed spread with BTC-calibrated parameters (bottom right).*
 
-| 逐日范围 | BTCUSDT | ETHUSDT |
-|---|---|---|
-| σ（bps/√秒） | 0.49–0.84 | 0.58–0.98 |
-| k（1/bp） | 1.07–1.46 | 0.89–1.33 |
-| A（1/秒） | 0.11–0.23 | 0.14–0.26 |
+## Limitations
 
-衡量库存风险相对价差收入大小的无量纲量 σ√T·k（一个时段内的价格波动 ÷ 价差尺度 1/k）：
-论文参数下是 **3**，BTC 参数、1 小时时段下是 **49**。
-
-**结论 1：A-S 优于固定价差——成立，而且优势大得多。** 真实市场里，1 小时的价格波动是价差尺度的 49 倍
-（论文参数下只有 3 倍），库存风险远大于价差收入。用 BTC 参数重跑 M5，γ=0.001 时 A-S 的夏普是 6.05，
-固定价差只有 0.67（论文参数下是 9.98 对 5.19）；固定价差终点库存平均 12.7 单位，A-S 只有 2.7。
-
-**结论 2：逆向选择让固定价差亏钱——成立，而且更严重；但"把价差加宽 c 就能解决"不成立。**
-
-| | δ = 0.5 bp | 1 | 2 | 4 |
-|---|---|---|---|---|
-| BTCUSDT 每笔 10 秒 markout（bps） | −1.21 | −1.18 | −1.37 | −1.73 |
-| ETHUSDT 每笔 10 秒 markout（bps） | −1.26 | −1.23 | −1.30 | −1.57 |
-
-- **不论挂多远，每笔都亏约 1.2–1.7 bps。** 两个品种都是这样，h 从 5 到 60 秒都为负。逐日看（δ = 1 bp）是
-  −0.97 到 −1.40 bps。把改价间隔从 1 秒换成 0.1 秒或 10 秒，每笔仍亏 1.15–2.33 bps：亏损不是因为报价改得慢。
-- **原因：在 A-S 模型里，挂在 δ 的单子成交时中间价不动，所以每笔赚 δ；在真实数据里，价格要先走 δ 才能碰到你的单子。**
-  成交那一刻（h=0），中间价就在你的报价上，价差收入约等于 0；之后主动单的方向继续推动价格，再走约 1.2 bps。
-  所以逆向选择成本 c(δ) ≈ δ + 1.2，随 δ 一起增长，不是 M6 假设的常数。
-- 每小时期望盈亏（BTC，两侧合计，bps × 单位）：
-
-  | δ (bps) | 0.5 | 1 | 2 | 4 |
-  |---|---|---|---|---|
-  | 模型：无逆向选择 | +322 | +363 | +232 | +47 |
-  | 模型：常数成本 c = 1.21（M6） | −460 | −78 | **+91**（最优 δ* = 2.09） | +33 |
-  | **数据** | −794 | −439 | **−143** | −36 |
-
-  M6 的模型说加宽到 2 bps 就能赚钱，数据说任何 δ 都亏。
-
-**面试里可以这样说**：A-S 的成交模型把"成交"和"价格变动"当成互相独立的，但真实的挂单是价格走过来才成交的。
-只靠报价位置赚不到钱，做市商赚钱靠的是这份数据里看不到的东西：排队优先级、速度、返佣，
-以及只在订单流"无害"时才报价（报价本身要依赖信号）。
-
-**局限**
-
-- 只有逐笔成交，没有盘口：中间价是近似的，也看不到排队。成交规则假设我们排在队首、单子很小。
-  那些"刚碰到就弹回"的成交恰恰是赚钱的，现实里未必轮得到我们，所以真实结果只会更差。
-- 没算手续费。算上只会更差，除非有做市返佣。
-- **泊松假设不成立**：窗口从 0.5 秒拉到 5 秒，估出的 k 从 1.41 降到 0.74（BTC）。成交是成簇到达的，
-  而且挂单是被价格走过来碰到的。所以 A、k 要和改价频率一起报告，这里用 1 秒。
-- 远处（δ ≥ 3 bps）的成交概率比指数分布预测的高（尾部更厚）。
-- 只有 3 天、2 个品种，都是加密货币现货。
-
-![真实数据校准](experiments/figures/calibration_real.png)
+- **Adverse-selection model.** In `InformedMarket` the direction of the post-fill jump is set by which side filled, and informed traders are attracted by a closer quote exactly as uninformed ones are. When A-S is long it moves its ask closer → more ask fills → more upward jumps → the remaining long inventory gains. Part of A-S's smaller loss relative to the fixed spread is therefore an artefact of the model. Real informed traders know the direction before they trade, independent of the market maker's inventory, and inventory skew does not help against them.
+- **Consequence for RL.** The Q-learning agent was trained in this environment and exploits the same mechanic: it skews more steeply than the DP optimum to close inventory into same-side jumps. Under the flat-cost control model (fixed loss c per fill), A-S + c is near-optimal (10.9 vs 11.4) and the agent scores −1.4. The informed-market result shows what a policy trained in a simulator can exploit, not a tradable edge.
+- **Calibration data.** Trades only, no order book: the mid is a proxy and queue position is unknown. The fill rule assumes the front of the queue, which is optimistic, because touch-and-bounce fills are the profitable ones. No fees. Fills are not Poisson: k falls from 1.41 to 0.74 as the window grows from 0.5 to 5 s, so A and k are reported for a 1 s re-quote interval. Three days, two crypto spot symbols.
+- **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. Test seeds were used once.
