@@ -13,3 +13,9 @@ logs/
 # 第三方数据和论文缓存（只提交下载脚本，不提交数据本身）
 data/cache/
 paper/cache/
+
+# local review notes (kept out of the repository)
+SECOND_AUDIT.md
+AUDIT.md
+FIX_REPORT.md
+一页纸总结.md
