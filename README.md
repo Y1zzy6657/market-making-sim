@@ -16,7 +16,7 @@ Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 
 | Question | Setup | Result | Reference |
 |---|---|---|---|
-| Does the simulator match the paper? | A-S γ=0.1 vs symmetric spread with the same average half-spread (δ=0.746); 2000 paths | A-S **65.0 ± 6.5**; symmetric 68.3 ± 13.2 | Paper Table 1: **64.95 ± 6.52**; 68.44 ± 13.43 |
+| Does the simulator match the paper? | A-S γ=0.1 vs symmetric spread with the same average half-spread (δ=0.746); 2000 paths | A-S **65.0 ± 6.5**; symmetric 68.3 ± 13.2 | Paper Table 1: **65.0 ± 6.6**; 68.4 ± 12.7 |
 | What does inventory control buy? | Same run; all strategies share random numbers | Sharpe 9.98 vs 5.19; mean max drawdown 1.07 vs 5.62; mean \|q_T\| 2.4 vs 6.6 | A-S gives up ~5% of mean PnL |
 | Adverse selection (π=0.5, κ=2, c=1) | 2000 paths | Fixed δ=0.746: **−4.0 ± 79.4** (spread captured +68.2, inventory MTM −72.2). A-S: 23.1 ± 16.3. A-S widened by c: 23.1 ± **9.9** | Without informed flow: 67.8 ± 13.8 (fixed), 64.8 ± 6.8 (A-S) |
 | RL vs DP optimum, plain market | Reward = ΔPnL − 0.01·q²; exact expected reward | Q-learning **60.9**; A-S 61.0 | DP optimum on the same action grid: **62.0** |
@@ -39,7 +39,7 @@ Takeaways:
 
 ## Why the numbers can be trusted
 
-- **Paper replication.** A-S and the symmetric benchmark match Avellaneda–Stoikov Table 1 within Monte Carlo error (65.0 ± 6.5 vs 64.95 ± 6.52).
+- **Paper replication.** A-S and the symmetric benchmark match Avellaneda–Stoikov Table 1 within Monte Carlo error (65.0 ± 6.5 vs 65.0 ± 6.6).
 - **Common random numbers.** Random draws do not depend on the quotes, so every strategy in a comparison sees identical price paths and fill draws; differences come from the strategy alone.
 - **38 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
 - **Exact values for RL.** `mm_sim/dp.py` computes each deterministic policy's expected reward and the optimal policy by dynamic programming (checked against Monte Carlo), so RL comparisons carry no sampling noise and the DP ceiling rules out an evaluation leak (agent 27.4 < optimum 29.4).
@@ -83,3 +83,5 @@ Binance spot aggTrades for BTCUSDT and ETHUSDT, 2026-11-28 to 11-30 (4.2M trades
 - **Consequence for RL.** The Q-learning agent was trained in this environment and exploits the same mechanic: it skews more steeply than the DP optimum to close inventory into same-side jumps. Under the flat-cost control model (fixed loss c per fill), A-S + c is near-optimal (10.9 vs 11.4) and the agent scores −1.4. The informed-market result shows what a policy trained in a simulator can exploit, not a tradable edge.
 - **Calibration data.** Trades only, no order book: the mid is a proxy and queue position is unknown. The fill rule assumes the front of the queue, which is optimistic, because touch-and-bounce fills are the profitable ones. No fees. Fills are not Poisson: k falls from 1.41 to 0.74 as the window grows from 0.5 to 5 s, so A and k are reported for a 1 s re-quote interval. Three days, two crypto spot symbols.
 - **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. Test seeds were used once.
+
+[Avellaneda & Stoikov, Quantitative Finance 8(3), 2008, p. 222, Table 1](https://math.nyu.edu/~avellane/HighFrequencyTrading.pdf) reports 1,000 simulations at γ=0.1 with mean full spread 1.49 (project half-spread 0.746 rounded after doubling). The project comparison uses 2,000 paths.
