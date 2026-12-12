@@ -92,14 +92,19 @@ class Market:
 
 # ---------------------------------------------------------------- M6 逆向选择
 
+def symmetric_pnl(delta, params, c):
+    """Expected one-step PnL for independent symmetric fills without limits."""
+    p = fill_probability(delta, params.A, params.k, params.dt)
+    return 2*p*(delta - c*(1-p))
+
+
 class InformedMarket(Market):
     """每笔成交以概率 π 来自知情交易者，成交后价格朝对做市商不利的方向跳 κ：
 
     - 知情者买走你的卖单（ask 成交，你变空）→ 价格 +κ
     - 知情者卖给你买单（bid 成交，你变多）→ 价格 -κ
 
-    跳动是永久的（信息进入价格）。对空仓起步的做市商，每笔成交的平均"被收割"成本
-    是 c = π·κ，所以单笔期望利润从 δ 变成 δ - πκ：δ < πκ 时挂得越多亏得越多。
+    跳动是永久的（信息进入价格）。对称独立成交时平均每笔净冲击成本为 c(1-p)。
     """
 
     def __init__(self, params: MarketParams, rng: np.random.Generator,

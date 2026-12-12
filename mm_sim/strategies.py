@@ -78,9 +78,7 @@ class AvellanedaStoikov(Strategy):
 class Widened(Strategy):
     """M6：在任意策略的两侧报价上各加 extra，用来补偿逆向选择。
 
-    若每笔成交的期望不利移动是 c = π·κ，单笔期望利润是 δ - c。对固定价差，
-    最大化 (δ - c)·e^{-kδ} 得到 δ* = c + 1/k：最优半价差正好平移 c。
-    所以 extra 取 c，就是把"被收割"的成本直接加进报价。
+    加宽 c 是小步长启发式。离散对称报价的平均冲击成本为 c(1-p)。
     """
 
     def __init__(self, base: Strategy, extra: float):

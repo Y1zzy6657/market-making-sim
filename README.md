@@ -1,6 +1,6 @@
 # Market-Making Simulator: Avellaneda–Stoikov, Adverse Selection, RL
 
-A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which is a negative expected value per fill and is fixed only by pricing it into the spread; and the RL agent's +7.8 reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
+A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which depends on simultaneous fills and inventory revaluation; and the RL agent's +7.8 reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
 
 Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 
@@ -10,7 +10,7 @@ Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 - Fills: each side fills independently each step with probability $\lambda(\delta)\Delta t$, $\lambda(\delta) = A e^{-k\delta}$, one unit per fill.
 - Parameters from the paper: $S_0=100$, $\sigma=2$, $\Delta t=0.005$, 200 steps ($T=1$), $A=140$, $k=1.5$.
 - PnL is mark-to-market (cash + $q \cdot S$). "Sharpe" = mean / std of terminal PnL across paths (not annualised).
-- Adverse selection (`InformedMarket`): each fill is informed with probability π; the mid then jumps permanently by κ against the market maker. Expected cost per fill $c = \pi\kappa$.
+- Adverse selection (`InformedMarket`): each fill is informed with probability π; the mid then jumps permanently by κ against the market maker. Single-fill jump scale $c = \pi\kappa$.
 
 ## Core results
 
@@ -25,8 +25,8 @@ Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 
 Takeaways:
 
-1. **Inventory risk is a variance problem; adverse selection is a mean problem.** A-S skews quotes by $q\gamma\sigma^2(T-t)$ to keep inventory near zero, which cuts dispersion but leaves every fill's expected value at δ − c. Under informed flow the fixed spread still captures the same spread (+68.2) and loses it all on inventory marked to market.
-2. **The fix is in the spread, not the skew.** Maximising $(\delta - c)e^{-k\delta}$ gives $\delta^* = c + 1/k$: the optimal half-spread shifts out by exactly c. In the fixed-spread δ sweep the empirical optimum moves from 0.67 to ≈1.5 (slightly below 1.67 because simultaneous bid and ask fills cancel their impacts).
+1. With fixed symmetric quotes, independent identical Bernoulli fills, independent informed flags and centered noise, p=AΔt exp(−kδ) before clipping. Both fills leave inventory unchanged. Existing inventory has zero expected jump gain by symmetry. E[ΔPnL]=2p[δ−c(1−p)], c=πκ. Skewed quotes break this symmetry.
+2. The interior maximum in the benchmark satisfies δ*=1/k+c(1−2p(δ*)) ≈ 1.524. The limit as Δt approaches zero is 1.667.
 3. **RL matches A-S where A-S is near-optimal and beats it where the simulator can be exploited.** In the plain market the DP ceiling is only 1.0 above A-S and the agent ties A-S. In the informed market the agent's edge disappears under the control model (−1.4 vs 10.9 for A-S + c), i.e. it learned the simulator's rules.
 
 ![A-S vs fixed spread](experiments/figures/m5_compare.png)

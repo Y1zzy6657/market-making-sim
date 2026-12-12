@@ -4,7 +4,7 @@
 输出：终端表格 + experiments/figures/m6_adverse_selection.png
 
 模型（mm_sim.market.InformedMarket）：每笔成交以概率 π 来自知情交易者，成交后价格
-永久地朝对你不利的方向跳 κ。每笔成交的期望"被收割"成本 c = π·κ。
+永久地朝对你不利的方向跳 κ。单边冲击尺度 c = π·κ。
 基准设定 π = 0.5、κ = 2，c = 1.0，比 A-S 在 γ=0.1 时的平均半价差 0.746 大。
 """
 from pathlib import Path
@@ -36,7 +36,7 @@ def strategies(c):
         "Fixed δ=0.746": FixedSpread(DELTA),
         "A-S γ=0.1": AvellanedaStoikov(GAMMA),
         f"A-S + c": Widened(AvellanedaStoikov(GAMMA), c),
-        f"Fixed δ*=c+1/k": FixedSpread(c + 1 / P.k),
+        f"Fixed δ=c+1/k": FixedSpread(c + 1 / P.k),
     }
 
 
@@ -72,7 +72,7 @@ for pi in pis:
         r = run(s, P, N_PATHS, SEED, market=mkt).pnl[:, -1]
         pi_sweep[name].append((r.mean(), r.std(ddof=1)))
 
-# ------------------------------------------------------------ 3) 固定价差的 δ 扫描：最优 δ 平移了 c
+# ------------------------------------------------------------ 3) 固定价差的 δ 扫描：检验离散公式
 deltas = np.round(np.arange(0.25, 3.01, 0.125), 3)
 delta_curves = {}
 for label, mkt in [("π=0", Market), (f"π={PI}", InformedMarket.factory(PI, KAPPA))]:
@@ -81,7 +81,7 @@ for label, mkt in [("π=0", Market), (f"π={PI}", InformedMarket.factory(PI, KAP
 
 # ------------------------------------------------------------ 图
 colors = {"Fixed δ=0.746": "tab:orange", "A-S γ=0.1": "tab:blue",
-          "A-S + c": "tab:green", "Fixed δ*=c+1/k": "tab:purple"}
+          "A-S + c": "tab:green", "Fixed δ=c+1/k": "tab:purple"}
 fig, ax = plt.subplots(2, 2, figsize=(12, 8.5))
 
 a = ax[0, 0]
@@ -111,10 +111,14 @@ a.legend(fontsize=8)
 a = ax[1, 0]
 for (label, curve), col in zip(delta_curves.items(), ["tab:gray", "tab:red"]):
     a.plot(deltas, curve, "o-", ms=3, color=col, label=label)
+from mm_sim.market import symmetric_pnl
+for c, col in [(0, "tab:gray"), (C, "tab:red")]:
+    a.plot(deltas, P.n_steps*symmetric_pnl(deltas, P, c), "--", color=col,
+           label=f"theory c={c:g}")
 a.axvline(1 / P.k, color="tab:gray", ls=":", label=f"1/k = {1 / P.k:.2f}")
 a.axvline(C + 1 / P.k, color="tab:red", ls=":", label=f"c + 1/k = {C + 1 / P.k:.2f}")
 a.axhline(0, color="k", lw=0.6)
-a.set(title="Fixed spread: mean PnL vs δ — optimum shifts by c = πκ",
+a.set(title="Fixed spread: mean PnL vs δ — simulation and theory",
       xlabel="half-spread δ", ylabel="mean PnL")
 a.legend(fontsize=8)
 
