@@ -27,7 +27,11 @@ class MarketMakingEnv:
 
     def __init__(self, params: MarketParams = MarketParams(),
                  inventory_penalty: float = 0.0, vol_window: int = 20,
-                 market=Market, q_max: int | None = None, seed: int | None = None):
+                 market=Market, q_max: int | None = None, seed: int | None = None,
+                 fixed_cost: float = 0.0):
+        if not np.isfinite(fixed_cost) or fixed_cost < 0 or (fixed_cost and market is not Market):
+            raise ValueError("fixed_cost requires a plain market and a nonnegative finite amount")
+        self.fixed_cost = fixed_cost
         self.params = params
         self.inventory_penalty = inventory_penalty
         self.vol_window = vol_window
@@ -71,6 +75,7 @@ class MarketMakingEnv:
             self.cash += self.S + da_arr[0]
             self.q -= 1
 
+        self.cash -= self.fixed_cost * (bf + af)
         self.S = float(self.market.next_mid(S_arr, bid_fill, ask_fill)[0])
         self._mids.append(self.S)
         self.t += 1

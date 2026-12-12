@@ -24,7 +24,7 @@ from .market import MarketParams, fill_probability
 def _expected_total(qs, db, da, params, phi, c, V_next, q_bound, flat_cost=False):
     """E[r + V_{t+1}(q')]，db/da 形状 (nQ, nA) 或可广播到它；NaN 表示不挂单（成交概率 0）。
 
-    flat_cost=True 是一个对照模型（环境里没有对应的市场）：每笔成交固定损失 c，
+    flat_cost=True 是一个对照模型（环境使用 fixed_cost=c）：每笔成交固定损失 c，
     和成交后的库存方向无关。环境的 InformedMarket 里这一项是 c·q'·(af − bf)，
     多头时卖单成交引起的上跳反而让剩下的多头赚钱（README M6「模型局限」）。"""
     pb = np.where(np.isnan(db), 0.0, fill_probability(np.nan_to_num(db), params.A, params.k, params.dt))

@@ -1,6 +1,6 @@
 # Market-Making Simulator: Avellaneda–Stoikov, Adverse Selection, RL
 
-A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which depends on simultaneous fills and inventory revaluation; and the RL agent's +7.8 reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
+A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which depends on simultaneous fills and inventory revaluation; and the RL agent's +7.8 paired test reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
 
 Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 
@@ -41,15 +41,15 @@ Takeaways:
 
 - **Paper replication.** A-S and the symmetric benchmark match Avellaneda–Stoikov Table 1 within Monte Carlo error (65.0 ± 6.5 vs 65.0 ± 6.6).
 - **Common random numbers.** Random draws do not depend on the quotes, so every strategy in a comparison sees identical price paths and fill draws; differences come from the strategy alone.
-- **66 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
+- **69 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
 - **Exact values for RL.** `mm_sim/dp.py` computes each deterministic policy's expected reward and the optimal policy by dynamic programming (checked against Monte Carlo), so RL comparisons carry no sampling noise and the DP ceiling rules out an evaluation leak (agent 27.4 < optimum 29.4).
-- **RL evaluation protocol.** 5 training seeds per market (seed-to-seed std of test reward 0.19 plain, 0.26 informed); 1000 held-out test episodes (seeds 100000–100999) used once, identical for all strategies. Paired difference vs A-S: −0.14 (SE ≈ 0.13) plain, +7.8 (SE ≈ 0.5) informed.
+- **RL evaluation protocol.** 5 training seeds per market (seed-to-seed std of test reward 0.19 plain, 0.26 informed); 1000 held-out test episodes (seeds 100000–100999) reserved for evaluation, identical for all strategies. Paired difference vs A-S: −0.14 (SE ≈ 0.13) plain, +7.8 (SE ≈ 0.5) informed.
 
 ## How to reproduce
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # numpy, matplotlib, pytest
-.venv/bin/python -m pytest -q                                         # 66 tests
+.venv/bin/python -m pytest -q                                         # 69 tests
 ```
 
 | Experiment | Command | Output |
@@ -106,9 +106,9 @@ Hourly bps × units, both sides. Empirical probability p implies Poisson intensi
 ## Limitations
 
 - **Adverse-selection model.** In `InformedMarket` the direction of the post-fill jump is set by which side filled, and informed traders are attracted by a closer quote exactly as uninformed ones are. When A-S is long it moves its ask closer → more ask fills → more upward jumps → the remaining long inventory gains. Part of A-S's smaller loss relative to the fixed spread is therefore an artefact of the model. Real informed traders know the direction before they trade, independent of the market maker's inventory, and inventory skew does not help against them.
-- **Consequence for RL.** The Q-learning agent was trained in this environment and exploits the same mechanic: it skews more steeply than the DP optimum to close inventory into same-side jumps. Under the flat-cost control model (fixed loss c per fill), A-S + c is near-optimal (10.9 vs 11.4) and the agent scores −1.4. The informed-market result shows what a policy trained in a simulator can exploit, not a tradable edge.
+- **Consequence for RL.** The Q-learning agent was trained in this environment and exploits the same mechanic: it skews more steeply than the DP optimum to close inventory into same-side jumps. Under the flat-cost control model (fixed loss c per fill), A-S + c is near-optimal (10.9 vs 11.4) and the transferred agent scores −1.4. The informed-market result shows what a policy trained in a simulator can exploit, not a tradable edge.
 - **Calibration data.** Trades only, no order book: the mid is a proxy and queue position is unknown. The fill rule assumes the front of the queue, which is optimistic, because touch-and-bounce fills are the profitable ones. Window dependence limits the Poisson fit.
-- **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. Test seeds were used once.
+- **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. The control replication reuses the test seeds without retuning.
 
 [Avellaneda & Stoikov, Quantitative Finance 8(3), 2008, p. 222, Table 1](https://math.nyu.edu/~avellane/HighFrequencyTrading.pdf) reports 1,000 simulations at γ=0.1 with mean full spread 1.49 (project half-spread 0.746 rounded after doubling). The project comparison uses 2,000 paths.
 
@@ -131,3 +131,17 @@ Keep the paper’s λΔt rule (clipped at one). The original M5 uses Δt=0.005 a
 | 0.005 | 68.32 ± 13.43 | 64.95 ± 6.63 |
 | 0.0025 | 68.62 ± 14.59 | 64.59 ± 7.00 |
 | 0.001 | 68.50 ± 15.08 | 64.26 ± 7.29 |
+
+### Fixed-cost control
+
+Informed agent minus benchmark, computed before rounding, in order of paired test mean, exact expectation and exact expectation against widened quotes: A-S (MC) +7.8279, A-S (DP) +8.5557, A-S+c (DP) +7.7481. Direct rounding gives +7.8, +8.6 and +7.7. The other historical +7.8 came from subtracting displayed values 27.4 − 19.6.
+
+Run `python experiments/flat_control.py` with the original informed tables present. Outputs go to `experiments/results/flat_control/` (use `--eval-only` on repeats). Charge c=1 per fill without jumps. Same 36 actions, 20 time buckets, inventory indices ±12, 750,000 episodes per seed 0–4, validation seed 20000. Training discount 0.95. Evaluation sums ΔPnL − 0.01q′² undiscounted over seeds 100000–100999. DP recursion uses inventory bounds ±30. Retraining recovers most of the gap to DP. The negative transfer result concerns the original policy.
+
+| Policy | Test mean | Exact expectation |
+|---|---:|---:|
+| A-S | −35.968 | −35.985 |
+| A-S+c | 10.874 | 10.851 |
+| DP | 11.485 | 11.439 |
+| Transfer | −1.359 | −1.356 |
+| Retrained | 11.033 | 10.946 |

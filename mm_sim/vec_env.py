@@ -20,7 +20,11 @@ class VecMarketMakingEnv:
 
     def __init__(self, n_envs: int, params: MarketParams = MarketParams(),
                  inventory_penalty: float = 0.0, vol_window: int = 20,
-                 market=Market, q_max: int | None = None, seed: int | None = None):
+                 market=Market, q_max: int | None = None, seed: int | None = None,
+                 fixed_cost: float = 0.0):
+        if not np.isfinite(fixed_cost) or fixed_cost < 0 or (fixed_cost and market is not Market):
+            raise ValueError("fixed_cost requires a plain market and a nonnegative finite amount")
+        self.fixed_cost = fixed_cost
         self.n_envs = n_envs
         self.params = params
         self.inventory_penalty = inventory_penalty
@@ -62,6 +66,7 @@ class VecMarketMakingEnv:
                      + np.where(ask_fill, self.S + da, 0.0))
         self.q = self.q + bid_fill.astype(np.int64) - ask_fill.astype(np.int64)
 
+        self.cash -= self.fixed_cost * (bid_fill.astype(int) + ask_fill)
         self.S = self.market.next_mid(self.S, bid_fill, ask_fill)
         self.t += 1
         self._mids[:, self.t] = self.S
