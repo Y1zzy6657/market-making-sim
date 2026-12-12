@@ -139,3 +139,13 @@ ax[2].legend(fontsize=8)
 fig.tight_layout()
 fig.savefig(FIG_DIR / "m5_gamma_sweep.png", dpi=130)
 print(f"\nsaved {FIG_DIR / 'm5_compare.png'}\nsaved {FIG_DIR / 'm5_gamma_sweep.png'}")
+
+# Matched fixed distance across time steps, T=1.
+for dt in (.005, .0025, .001):
+    params = MarketParams(dt=dt, n_steps=round(1/dt))
+    assert params.horizon == PARAMS.horizon
+    values = []
+    for strategy in (FixedSpread(.746), AvellanedaStoikov(.1)):
+        pnl = run(strategy, params, N_PATHS, 0).pnl[:, -1]
+        values.append(f"{pnl.mean():.2f} ± {pnl.std(ddof=1):.2f}")
+    print(f"| {dt} | " + " | ".join(values) + " |")

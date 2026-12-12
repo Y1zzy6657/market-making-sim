@@ -41,7 +41,7 @@ Takeaways:
 
 - **Paper replication.** A-S and the symmetric benchmark match Avellaneda–Stoikov Table 1 within Monte Carlo error (65.0 ± 6.5 vs 65.0 ± 6.6).
 - **Common random numbers.** Random draws do not depend on the quotes, so every strategy in a comparison sees identical price paths and fill draws; differences come from the strategy alone.
-- **38 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
+- **66 unit tests**, including terminal variance = σ²·T, empirical fill rate = $Ae^{-k\delta}\Delta t$, zero-volatility PnL = δ × fills exactly, PnL = spread captured + inventory MTM, and the RL environment reproducing the vectorised simulator path by path.
 - **Exact values for RL.** `mm_sim/dp.py` computes each deterministic policy's expected reward and the optimal policy by dynamic programming (checked against Monte Carlo), so RL comparisons carry no sampling noise and the DP ceiling rules out an evaluation leak (agent 27.4 < optimum 29.4).
 - **RL evaluation protocol.** 5 training seeds per market (seed-to-seed std of test reward 0.19 plain, 0.26 informed); 1000 held-out test episodes (seeds 100000–100999) used once, identical for all strategies. Paired difference vs A-S: −0.14 (SE ≈ 0.13) plain, +7.8 (SE ≈ 0.5) informed.
 
@@ -49,7 +49,7 @@ Takeaways:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # numpy, matplotlib, pytest
-.venv/bin/python -m pytest -q                                         # 38 tests
+.venv/bin/python -m pytest -q                                         # 66 tests
 ```
 
 | Experiment | Command | Output |
@@ -95,3 +95,13 @@ Original M6 uses Δt=0.005, seed 11. Scan below uses seed 0, 2,000 paths per cel
 | 0.005 | -5.6 ± 79.8 | 22.8 ± 16.6 | 23.4 ± 9.9 | 16.5 ± 23.0 | 17.3 ± 27.3 | 1.5244 |
 | 0.0025 | -13.4 ± 86.1 | 15.6 ± 17.6 | 22.8 ± 9.7 | 15.8 ± 24.5 | 15.7 ± 26.6 | 1.6035 |
 | 0.001 | -17.3 ± 91.2 | 11.9 ± 17.8 | 22.4 ± 9.8 | 15.2 ± 26.5 | 15.1 ± 27.5 | 1.6428 |
+
+### Plain market
+
+Keep the paper’s λΔt rule (clipped at one). The original M5 uses Δt=0.005 and seed 7. Below, T=1, seed 0, 2,000 paths, mean ± sample SD. Finer steps increase dispersion. γ must be positive and calibration needs complete windows with prior trades.
+
+| Δt | Fixed .746 | A-S γ=.1 |
+|---|---|---|
+| 0.005 | 68.32 ± 13.43 | 64.95 ± 6.63 |
+| 0.0025 | 68.62 ± 14.59 | 64.59 ± 7.00 |
+| 0.001 | 68.50 ± 15.08 | 64.26 ± 7.29 |

@@ -21,3 +21,16 @@ def test_simulated_mean():
     x = run(FixedSpread(.746), params, 100000, 42,
             market=InformedMarket.factory(.5, 2)).pnl[:, -1]
     assert abs(x.mean()-symmetric_pnl(.746, params, 1)) < 4*x.std()/np.sqrt(len(x))
+
+
+def test_invalid_gamma_and_windows():
+    from mm_sim import AvellanedaStoikov
+    from mm_sim.calibration import Trades, excursions
+    for value in (0., -1., np.nan):
+        with pytest.raises(ValueError, match="gamma"):
+            AvellanedaStoikov(value)
+        with pytest.raises(ValueError, match="window"):
+            excursions(Trades(*[np.arange(10)]*4), value)
+    for n in (0, 2):
+        with pytest.raises(ValueError, match="window"):
+            excursions(Trades(*[np.arange(n)]*4), 1.)

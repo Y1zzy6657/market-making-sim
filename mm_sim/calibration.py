@@ -83,10 +83,14 @@ def ref_price(tr: Trades, idx: np.ndarray) -> np.ndarray:
 
 def _windows(tr: Trades, window: float):
     """把一天切成长度 window 秒的窗口。返回每个窗口的 [起点, 终点) 成交下标和参考价。"""
+    if not np.isfinite(window) or window <= 0 or len(tr) == 0:
+        raise ValueError("positive finite window and nonempty trades required")
     edges = np.arange(np.ceil(tr.t[0]), tr.t[-1], window)
     idx = np.searchsorted(tr.t, edges, side="left")          # 窗口内第一笔成交的下标
     start, end = idx[:-1], idx[1:]
     valid = start >= REF_N
+    if not valid.any():
+        raise ValueError("no complete window with enough reference trades")
     ref = np.full(len(start), np.nan)
     ref[valid] = ref_price(tr, start[valid])                  # 窗口开始前最近几笔成交价的中位数
     return edges[:-1][valid], start[valid], end[valid], ref[valid]

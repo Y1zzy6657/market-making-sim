@@ -49,6 +49,8 @@ class AvellanedaStoikov(Strategy):
     """M4：考虑库存的报价。"""
 
     def __init__(self, gamma: float, q_max: int | None = None):
+        if not np.isfinite(gamma) or gamma <= 0:
+            raise ValueError("gamma must be finite and positive")
         self.gamma = gamma
         self.q_max = q_max
         self.name = f"A-S(γ={gamma:g})"
