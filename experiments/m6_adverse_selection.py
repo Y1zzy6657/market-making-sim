@@ -135,3 +135,17 @@ fig.tight_layout()
 out = FIG_DIR / "m6_adverse_selection.png"
 fig.savefig(out, dpi=130)
 print(f"\nsaved {out}")
+
+# Keep the original limiting quote and also solve the finite-step FOC.
+for dt in (.005, .0025, .001):
+    params = MarketParams(dt=dt, n_steps=round(1/dt))
+    assert params.horizon == P.horizon
+    optimum = C + 1/P.k
+    for _ in range(40):
+        optimum = 1/P.k + C*(1 - 2*P.A*dt*np.exp(-P.k*optimum))
+    assert abs(optimum - 1/P.k - C*(1-2*P.A*dt*np.exp(-P.k*optimum))) < 1e-12
+    values = []
+    for strategy in [*strategies(C).values(), FixedSpread(optimum)]:
+        pnl = run(strategy, params, N_PATHS, 0, market=InformedMarket.factory(PI, KAPPA)).pnl[:, -1]
+        values.append(f"{pnl.mean():.1f} ± {pnl.std(ddof=1):.1f}")
+    print(f"| {dt} | " + " | ".join(values) + f" | {optimum:.4f} |")

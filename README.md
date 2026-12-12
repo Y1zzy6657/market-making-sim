@@ -18,7 +18,7 @@ Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
 |---|---|---|---|
 | Does the simulator match the paper? | A-S γ=0.1 vs symmetric spread with the same average half-spread (δ=0.746); 2000 paths | A-S **65.0 ± 6.5**; symmetric 68.3 ± 13.2 | Paper Table 1: **65.0 ± 6.6**; 68.4 ± 12.7 |
 | What does inventory control buy? | Same run; all strategies share random numbers | Sharpe 9.98 vs 5.19; mean max drawdown 1.07 vs 5.62; mean \|q_T\| 2.4 vs 6.6 | A-S gives up ~5% of mean PnL |
-| Adverse selection (π=0.5, κ=2, c=1) | 2000 paths | Fixed δ=0.746: **−4.0 ± 79.4** (spread captured +68.2, inventory MTM −72.2). A-S: 23.1 ± 16.3. A-S widened by c: 23.1 ± **9.9** | Without informed flow: 67.8 ± 13.8 (fixed), 64.8 ± 6.8 (A-S) |
+| Adverse selection (Δt=0.005, π=0.5, κ=2, c=1) | 2000 paths | Fixed δ=0.746: **−4.0 ± 79.4** (spread captured +68.2, inventory MTM −72.2). A-S: 23.1 ± 16.3. A-S widened by c: 23.1 ± **9.9** | Without informed flow: 67.8 ± 13.8 (fixed), 64.8 ± 6.8 (A-S) |
 | RL vs DP optimum, plain market | Reward = ΔPnL − 0.01·q²; exact expected reward | Q-learning **60.9**; A-S 61.0 | DP optimum on the same action grid: **62.0** |
 | RL vs DP optimum, informed market | Same | Q-learning **27.4**; A-S 18.8; A-S + c 19.6 | DP optimum: **29.4** |
 | Do the RL gains transfer? | Same policies scored under a control model: fixed loss c per fill, independent of inventory direction | Q-learning **−1.4**; A-S + c 10.9 | DP optimum (re-solved): 11.4 |
@@ -85,3 +85,13 @@ Binance spot aggTrades for BTCUSDT and ETHUSDT, 2026-11-28 to 11-30 (4.2M trades
 - **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. Test seeds were used once.
 
 [Avellaneda & Stoikov, Quantitative Finance 8(3), 2008, p. 222, Table 1](https://math.nyu.edu/~avellane/HighFrequencyTrading.pdf) reports 1,000 simulations at γ=0.1 with mean full spread 1.49 (project half-spread 0.746 rounded after doubling). The project comparison uses 2,000 paths.
+
+### Informed market step size
+
+Original M6 uses Δt=0.005, seed 11. Scan below uses seed 0, 2,000 paths per cell, T=1, γ=0.1, π=0.5, κ=2. Smaller steps reduce simultaneous fills. Widening improves mean PnL at finer steps. Values are mean ± sample SD. The last strategy uses the theoretical optimum for each step size.
+
+| Δt | Fixed .746 | A-S | A-S+c | Fixed 1.667 | Fixed δ* | δ* |
+|---|---|---|---|---|---|---|
+| 0.005 | -5.6 ± 79.8 | 22.8 ± 16.6 | 23.4 ± 9.9 | 16.5 ± 23.0 | 17.3 ± 27.3 | 1.5244 |
+| 0.0025 | -13.4 ± 86.1 | 15.6 ± 17.6 | 22.8 ± 9.7 | 15.8 ± 24.5 | 15.7 ± 26.6 | 1.6035 |
+| 0.001 | -17.3 ± 91.2 | 11.9 ± 17.8 | 22.4 ± 9.8 | 15.2 ± 26.5 | 15.1 ± 27.5 | 1.6428 |
