@@ -4,7 +4,7 @@
 数据本身不提交到仓库，下载到 data/cache/（已在 .gitignore 中排除）。
 
 用法（只依赖标准库）：
-    python data/download_binance.py --symbols BTCUSDT ETHUSDT --start 2026-11-28 --end 2026-11-30
+    python data/download_binance.py --symbols BTCUSDT ETHUSDT --start 2026-11-23 --end 2026-11-30
 
 已存在且校验通过的文件会跳过，可以反复运行。
 """
@@ -60,7 +60,7 @@ def download_day(symbol: str, day: dt.date) -> Path:
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbols", nargs="+", default=["BTCUSDT", "ETHUSDT"])
-    ap.add_argument("--start", default="2026-11-28")
+    ap.add_argument("--start", default="2026-11-23")
     ap.add_argument("--end", default="2026-11-30")
     a = ap.parse_args(argv)
     start, end = dt.date.fromisoformat(a.start), dt.date.fromisoformat(a.end)

@@ -61,17 +61,43 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # numpy, ma
 | Q-learning: train + evaluate | `.venv/bin/python experiments/rl1_q_learning.py` | `rl_training_curves.png`, `rl_policy.png`; a few minutes on a 10-process pool |
 | Q-learning: re-evaluate without retraining | `.venv/bin/python experiments/rl1_q_learning.py --eval-only` | reuses the Q-tables a training run wrote to `experiments/results/rl/` (not committed; run training first) |
 | Interactive quoting game (human vs A-S) | `.venv/bin/python play.py` (`--informed`, `--seed N`, `--hint`) | terminal game; bot score references: `experiments/game_benchmarks.py` |
-| Real-data calibration (Binance BTCUSDT/ETHUSDT) | `python data/download_binance.py` then `.venv/bin/python experiments/calibrate_real.py` | `calibration_real.png`; ~60 MB of data downloaded to `data/cache/` (not committed) |
+| Real-data calibration (Binance BTCUSDT/ETHUSDT) | `python data/download_binance.py` then `.venv/bin/python experiments/calibrate_real.py` | `calibration_real.png`; eight days of data downloaded to `data/cache/` (not committed) |
 
 Seeds are fixed in each script; a fresh clone reproduces the numbers above exactly. Code: `mm_sim/market.py` (price and fills), `strategies.py` (fixed, A-S, widened), `simulator.py` (vectorised loop), `metrics.py`, `env.py` / `vec_env.py` (gym-style env), `rl.py` (double Q-learning), `dp.py` (exact DP).
 
 ## Real-data calibration
 
-Binance spot aggTrades for BTCUSDT and ETHUSDT, 2026-11-28 to 11-30 (4.2M trades); units are bps and seconds. A virtual quote at ref ± δ is re-posted every second (ref = median of the last 5 trade prices; the spread is one tick) and counts as filled when a taker trade reaches it.
+[Binance spot aggTrades](https://data.binance.vision/), BTCUSDT and ETHUSDT, 2026-11-23 through 30 UTC, 14,804,250 records. The original three days include a weekend. Five more weekdays still leave only eight days. A small front-of-queue order fills on first touch once per side per W=1 s. Reference is the median of the five preceding trades. Mark at the median of the last five through fill+h, including all ties even at h=0 (profit can be positive), capped at the final trade that day.
 
-- **Parameters.** σ = 0.5–1.0 bps/√s, k = 0.9–1.5 per bp, A = 0.11–0.26 per s. Over a one-hour session, σ√T·k = 49, versus 3 under the paper's parameters: inventory risk dominates spread income.
-- **A-S vs fixed spread holds, more strongly.** Re-running M5 with BTC parameters: Sharpe 6.05 vs 0.67 at γ = 0.001 (paper parameters: 9.98 vs 5.19).
-- **Adverse selection holds, but widening by a constant c does not fix it.** The 10-second markout is −1.2 to −1.7 bps per fill at every δ from 0.25 to 4 bps for both symbols (−0.97 to −1.40 day by day at δ = 1 bp). Re-quoting every 0.1 s or every 10 s instead of every 1 s still loses 1.15–2.33 bps per fill, so the loss does not come from slow re-quoting. In A-S a fill at δ leaves the mid unchanged; in the data the price has to travel δ to reach the quote, then moves about 1.2 bps further. So c(δ) ≈ δ + 1.2 rather than a constant. The constant-c model predicts +91 bps·units/hour at its optimum δ* = 2.09 bps; the data gives −143 at δ = 2 and is negative at every δ.
+At δ=0.5/1/2/4 bp the 10 s markout is −1.24/−1.18/−1.20/−1.36 bp for BTC and −1.32/−1.30/−1.38/−1.67 for ETH. At δ=1, daily values span −1.47 to −0.97. Requoting every 0.1/10 s gives −1.13/−1.20 (BTC), −1.30/−1.25 (ETH). The constant cost model misses these losses.
+
+One-second pooled (A per second, k per bp) is (0.197, 0.96) for BTC and (0.235, 0.92) for ETH. BTC k falls from 1.24 to 0.66 across 0.5–5 s windows. With BTC σ=0.88 bp/√s, σ√T·k≈50. In a **simulation without adverse selection** (one hour, γ=0.001) A-S vs fixed Sharpe is 7.48 vs 0.74, mean absolute terminal inventory 2.6 vs 13.3. These are simulated outcomes only.
+
+Hourly bps × units, both sides. Empirical probability p implies Poisson intensity λ=−ln(1−p)/W but realized frequency p/W. M1 and M2 use fitted (1−exp(−λW))/W times δ or δ−c, before fees. Average c(δ,10)=δ−profit equally over δ≤1 to get 1.8116/1.9038 bp. Both model grid maxima occur at δ=3. Final columns use observed p and markout minus fees in reference bps. [Binance spot fee schedule](https://www.binance.com/en/fee/trading), checked 2026-12-11 for both USDT pairs, Regular User maker standard 10 bp, BNB discount 7.5 bp, zero as benchmark. No pair promotions assumed or historical fee claims.
+
+**BTCUSDT**
+
+| δ | p | λ | M1 | M2 | 0 bp | 7.5 bp | 10 bp |
+|---|---|---|---|---|---|---|---|
+| 0.25 | 0.157693 | 0.171611 | +258.5 | -1614.8 | -1437.1 | -9952.5 | -12791.0 |
+| 0.5 | 0.121967 | 0.130072 | +413.7 | -1085.2 | -1088.0 | -7674.3 | -9869.7 |
+| 1 | 0.073285 | 0.076109 | +524.7 | -425.8 | -622.6 | -4580.0 | -5899.2 |
+| 1.5 | 0.042381 | 0.043306 | +494.9 | -102.8 | -357.8 | -2646.4 | -3409.2 |
+| 2 | 0.024953 | 0.025270 | +412.6 | +38.9 | -215.7 | -1563.2 | -2012.4 |
+| 3 | 0.010431 | 0.010486 | +240.0 | +95.1 | -97.0 | -660.3 | -848.0 |
+| 4 | 0.005257 | 0.005271 | +123.4 | +67.5 | -51.5 | -335.4 | -430.0 |
+
+**ETHUSDT**
+
+| δ | p | λ | M1 | M2 | 0 bp | 7.5 bp | 10 bp |
+|---|---|---|---|---|---|---|---|
+| 0.25 | 0.183999 | 0.203340 | +306.2 | -2025.2 | -1772.0 | -11708.0 | -15020.0 |
+| 0.5 | 0.145340 | 0.157052 | +495.4 | -1390.8 | -1383.5 | -9231.9 | -11848.0 |
+| 1 | 0.088481 | 0.092642 | +641.7 | -580.0 | -829.2 | -5607.2 | -7199.8 |
+| 1.5 | 0.053671 | 0.055165 | +617.4 | -166.2 | -518.7 | -3417.0 | -4383.0 |
+| 2 | 0.032775 | 0.033324 | +524.7 | +25.2 | -325.6 | -2095.5 | -2685.4 |
+| 3 | 0.013869 | 0.013966 | +316.5 | +115.6 | -152.9 | -901.8 | -1151.5 |
+| 4 | 0.006953 | 0.006978 | +168.5 | +88.3 | -83.9 | -459.3 | -584.5 |
 
 ![Real-data calibration](experiments/figures/calibration_real.png)
 
@@ -81,7 +107,7 @@ Binance spot aggTrades for BTCUSDT and ETHUSDT, 2026-11-28 to 11-30 (4.2M trades
 
 - **Adverse-selection model.** In `InformedMarket` the direction of the post-fill jump is set by which side filled, and informed traders are attracted by a closer quote exactly as uninformed ones are. When A-S is long it moves its ask closer → more ask fills → more upward jumps → the remaining long inventory gains. Part of A-S's smaller loss relative to the fixed spread is therefore an artefact of the model. Real informed traders know the direction before they trade, independent of the market maker's inventory, and inventory skew does not help against them.
 - **Consequence for RL.** The Q-learning agent was trained in this environment and exploits the same mechanic: it skews more steeply than the DP optimum to close inventory into same-side jumps. Under the flat-cost control model (fixed loss c per fill), A-S + c is near-optimal (10.9 vs 11.4) and the agent scores −1.4. The informed-market result shows what a policy trained in a simulator can exploit, not a tradable edge.
-- **Calibration data.** Trades only, no order book: the mid is a proxy and queue position is unknown. The fill rule assumes the front of the queue, which is optimistic, because touch-and-bounce fills are the profitable ones. No fees. Fills are not Poisson: k falls from 1.41 to 0.74 as the window grows from 0.5 to 5 s, so A and k are reported for a 1 s re-quote interval. Three days, two crypto spot symbols.
+- **Calibration data.** Trades only, no order book: the mid is a proxy and queue position is unknown. The fill rule assumes the front of the queue, which is optimistic, because touch-and-bounce fills are the profitable ones. Window dependence limits the Poisson fit.
 - **Hyperparameter selection.** RL hyperparameters were chosen with training seed 0 and the DP exact values, which is an effectively infinite validation set available only in a simulator. Test seeds were used once.
 
 [Avellaneda & Stoikov, Quantitative Finance 8(3), 2008, p. 222, Table 1](https://math.nyu.edu/~avellane/HighFrequencyTrading.pdf) reports 1,000 simulations at γ=0.1 with mean full spread 1.49 (project half-spread 0.746 rounded after doubling). The project comparison uses 2,000 paths.

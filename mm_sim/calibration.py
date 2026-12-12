@@ -152,12 +152,9 @@ def realized_vol_bps(tr: Trades, window: float) -> float:
 
 def markout(tr: Trades, deltas: np.ndarray, horizons: np.ndarray, window: float = 1.0):
     """虚拟挂单在每个窗口开始时挂在 ref ± δ，窗口内第一次被打到时成交。
-    返回 profit[δ, h]：成交后 h 秒，按那时最近一笔成交价盯市的平均每笔盈亏（bps，买卖两侧合并），
-    以及每个 δ 的成交笔数。
-
-    注意 h=0 时盯市价就是打到我们的那笔主动单的成交价，它已经到达或越过我们的报价，
-    所以 profit(δ, 0) ≤ 0：一旦成交，价格就已经走到你这里了。相对窗口开始时的参考价，
-    成交那一刻的价差收入是 +δ；profit 和 δ 的差就是逆向选择成本 c(δ, h) = δ - profit(δ, h)。"""
+    返回 profit[δ, h]：成交后 h 秒，按截止时最近五笔成交价中位数盯市的平均每笔盈亏。
+    h=0 包含同时间戳全部成交，可能盈利。超过日末时截至当天最后一笔。
+    每窗口每侧至多一次，成本 c(δ,h)=δ-profit(δ,h)。"""
     _, start, end, ref = _windows(tr, window)
     win_of_trade = np.searchsorted(start, np.arange(len(tr)), side="right") - 1
     valid_trade = (win_of_trade >= 0)
@@ -192,3 +189,8 @@ def markout(tr: Trades, deltas: np.ndarray, horizons: np.ndarray, window: float 
             pnls = [pnl for jj, pnl in results if jj == j]
             profit[i, j] = np.concatenate(pnls).mean() if pnls else np.nan
     return profit, count
+
+
+def hourly_pnl(p, window, profit, fee=0.):
+    """Two sides, one fill per side per window, fees in bps of reference."""
+    return 7200 * p / window * (profit - fee)

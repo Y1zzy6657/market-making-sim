@@ -1,7 +1,7 @@
 """用币安现货逐笔成交校准模型参数，检验 M5 / M6 的结论在真实数据里还成不成立。
 
-先下载数据（约 60 MB，不提交到仓库）：
-    python data/download_binance.py --symbols BTCUSDT ETHUSDT --start 2026-11-28 --end 2026-11-30
+先下载数据（8 天，不提交到仓库）：
+    python data/download_binance.py --symbols BTCUSDT ETHUSDT --start 2026-11-23 --end 2026-11-30
 再运行（约 1–2 分钟）：
     .venv/bin/python experiments/calibrate_real.py
 输出：终端 markdown 表格 + experiments/figures/calibration_real.png
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from mm_sim import AvellanedaStoikov, FixedSpread, MarketParams, metrics, run  # noqa: E402
 from mm_sim.calibration import (excursions, fill_intensity_curve, fit_exponential,  # noqa: E402
-                                load_symbol, markout, realized_vol_bps)
+                                hourly_pnl, load_symbol, markout, realized_vol_bps)
 
 CACHE = ROOT / "data" / "cache" / "binance" / "spot_aggTrades"
 FIG = ROOT / "experiments" / "figures" / "calibration_real.png"
@@ -58,8 +58,8 @@ for sym in SYMBOLS:
               f"{realized_vol_bps(tr, 60):.2f} | {f.k:.2f} | {f.A:.3f} |")
     pooled[sym] = {w: np.concatenate(v) for w, v in exc.items()}
 
-# ------------------------------------------------------------ 2) 三天合并的拟合 + 泊松检验
-print("\n## 2. 三天合并的成交强度拟合 λ(δ) = A·e^{-kδ}，δ ∈ [0.25, 4] bps\n")
+# ------------------------------------------------------------ 2) 全样本合并的拟合 + 泊松检验
+print("\n## 2. 全样本合并的成交强度拟合 λ(δ) = A·e^{-kδ}，δ ∈ [0.25, 4] bps\n")
 print("如果成交真是泊松到达，不同窗口长度估出的 A、k 应该相同。\n")
 print("| 品种 | 窗口 | A (1/s) | k (1/bp) | λ(1bp) 实测 | λ(1bp) 拟合 |")
 print("|---|---|---|---|---|---|")
@@ -74,13 +74,14 @@ for sym in SYMBOLS:
 sigma = {sym: float(np.mean([realized_vol_bps(tr, 1) for tr in data[sym]])) for sym in SYMBOLS}
 
 # ------------------------------------------------------------ 3) markout
-print(f"\n## 3. Markout：挂在 ref ± δ、每 {W:g} 秒重新报价，成交后 h 秒的平均每笔盈亏（bps，三天合并）\n")
+print(f"\n## 3. Markout：挂在 ref ± δ、每 {W:g} 秒重新报价，成交后 h 秒的平均每笔盈亏（bps，全样本合并）\n")
 mk = {}
 for sym in SYMBOLS:
     tot = np.zeros((len(MK_DELTAS), len(HORIZONS)))
     n = np.zeros(len(MK_DELTAS))
     for tr in data[sym]:
         prof, cnt = markout(tr, MK_DELTAS, HORIZONS, W)
+        print("daily", sym, day_label(tr), "δ=1,h=10", prof[2, 3])
         tot += np.nan_to_num(prof) * cnt[:, None]
         n += cnt
     mk[sym] = (tot / n[:, None], n)
@@ -96,24 +97,30 @@ for sym in SYMBOLS:
 # ------------------------------------------------------------ 4) 每小时期望盈亏：模型 vs 数据
 print("## 4. 固定价差每小时期望盈亏（bps × 单位，两侧合计）：模型预测 vs 数据\n")
 print("模型 1 = 校准后的 A-S 成交模型、没有逆向选择：每笔赚 δ。")
-print(f"模型 2 = 再加上常数逆向选择成本 c（M6 的假设），c 取 δ ≤ 1 bp 时 {H_REF:g} 秒 markout 的平均亏损。")
-print("数据 = 实测成交强度 × 实测每笔 markout 盈亏。\n")
+print(f"模型 2 = 再加上常数逆向选择成本 c，c 取 δ ≤ 1 bp 时 {H_REF:g} 秒 δ 减 markout 的等权平均。")
+print("数据 = 双侧 p/W × 实测每笔 markout 盈亏。\n")
 rate_tbl = {}
 for sym in SYMBOLS:
     f = fits[(sym, W)]
     j = list(HORIZONS).index(H_REF)
     prof = mk[sym][0][:, j]
-    c_const = float(-prof[MK_DELTAS <= 1].mean())
+    c_const = float((MK_DELTAS - prof)[MK_DELTAS <= 1].mean())
     p, lam = fill_intensity_curve(pooled[sym][W], W, MK_DELTAS)
-    m1 = 2 * 3600 * f.A * np.exp(-f.k * MK_DELTAS) * MK_DELTAS
-    m2 = 2 * 3600 * f.A * np.exp(-f.k * MK_DELTAS) * (MK_DELTAS - c_const)
-    emp = 2 * 3600 * lam * prof
+    fitted_p = -np.expm1(-W * f.A * np.exp(-f.k * MK_DELTAS))
+    m1 = hourly_pnl(fitted_p, W, MK_DELTAS)
+    m2 = hourly_pnl(fitted_p, W, MK_DELTAS - c_const)
+    emp = hourly_pnl(p, W, prof)
     rate_tbl[sym] = (c_const, m1, m2, emp)
-    print(f"**{sym}**（c = {c_const:.2f} bps，模型 2 的最优 δ* = c + 1/k = {c_const + 1 / f.k:.2f} bps）\n")
-    print("| δ (bps) | 模型 1 | 模型 2 | 数据 |\n|---|---|---|---|")
+    print(f"{sym} c={c_const:.4f} grid max δ={MK_DELTAS[m2.argmax()]} PnL={m2.max():.2f}")
+    print("| δ | p | λ | M1 | M2 | 0 bp | 7.5 bp | 10 bp |")
+    print("|---|---|---|---|---|---|---|---|")
     for i, d in enumerate(MK_DELTAS):
-        print(f"| {d:g} | {m1[i]:+.0f} | {m2[i]:+.0f} | {emp[i]:+.0f} |")
-    print()
+        fees = " | ".join(f"{hourly_pnl(p[i], W, prof[i], fee):+.1f}" for fee in (0, 7.5, 10))
+        print(f"| {d:g} | {p[i]:.6f} | {lam[i]:.6f} | {m1[i]:+.1f} | {m2[i]:+.1f} | {fees} |")
+    for w in (.1, 10.):
+        checks = [markout(tr, np.array([1.]), np.array([H_REF]), w) for tr in data[sym]]
+        print("requote", sym, w, np.average([a.item() for a, _ in checks],
+                                            weights=[b.item() for _, b in checks]))
 
 # ------------------------------------------------------------ 5) 用校准参数重跑 M5
 f = fits[("BTCUSDT", W)]
@@ -149,7 +156,7 @@ for sym in SYMBOLS:
     a.semilogy(grid, f1.A * np.exp(-f1.k * grid), "-", color=cols[sym], lw=1,
                label=f"{sym} fit (1s): A={f1.A:.2f}/s, k={f1.k:.2f}/bp")
 a.set(title="Fill intensity λ(δ): data vs exponential fit", xlabel="quote distance δ (bps)",
-      ylabel="fills per second per side")
+      ylabel="Poisson intensity per second per side")
 a.legend(fontsize=7)
 
 a = ax[0, 1]
@@ -167,7 +174,7 @@ a = ax[1, 0]
 c_const, m1, m2, emp = rate_tbl["BTCUSDT"]
 a.plot(MK_DELTAS, m1, "o-", color="tab:gray", label="model: no adverse selection")
 a.plot(MK_DELTAS, m2, "s-", color="tab:green", label=f"model: constant cost c={c_const:.2f}")
-a.plot(MK_DELTAS, emp, "D-", color="tab:red", label="data: λ(δ) × markout(δ, 10s)")
+a.plot(MK_DELTAS, emp, "D-", color="tab:red", label="data: 2 × 3600 × p/W × markout(δ, 10s)")
 a.axhline(0, color="k", lw=0.6)
 a.set(title="BTCUSDT fixed spread: expected PnL per hour", xlabel="half-spread δ (bps)",
       ylabel="bps × units per hour")

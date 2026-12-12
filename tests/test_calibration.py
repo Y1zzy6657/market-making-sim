@@ -67,3 +67,24 @@ def test_no_taker_on_one_side_means_no_fill():
     up, down = excursions(tr, 1.0)
     assert np.isneginf(up).all()
     assert (down == 0).all()
+
+
+def test_same_timestamp_and_tail():
+    # First window starts at 1. All trades at 1.1 count toward the h=0 median.
+    t = np.array([.1, .2, .3, .4, .5, 1.1, 1.1, 1.1, 2.2, 2.3, 2.4])
+    prices = np.array([10000.]*5 + [10002.]*3 + [10005.]*3)
+    tr = Trades(t, prices, np.ones(len(t)), np.ones(len(t), bool))
+    pnl, n = markout(tr, np.array([1.]), np.array([0., 10.]))
+    assert n.item() == 1
+    np.testing.assert_allclose(pnl, [[-1., -4.]])
+    prices[6:8] = 10000
+    assert markout(tr, np.array([1.]), np.array([0.]))[0].item() > 0
+
+
+def test_limited_fill_frequency():
+    from mm_sim.calibration import hourly_pnl
+    p, lam = fill_intensity_curve(np.array([0., 2.]), 2., [1.])
+    assert p.item() == .5
+    assert lam.item() > p.item()/2
+    assert hourly_pnl(p, 2., 1.).item() == 1800
+    assert hourly_pnl(p, 2., 1., fee=10.).item() == -16200
