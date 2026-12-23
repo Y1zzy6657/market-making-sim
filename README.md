@@ -1,8 +1,12 @@
-# Market-Making Simulator: Avellaneda–Stoikov, Adverse Selection, RL
+# Market-making simulator
 
-A NumPy simulator of a single-asset market maker that reproduces Avellaneda–Stoikov (2008), measures what inventory-aware quoting buys over a fixed spread, adds informed order flow, and benchmarks a tabular Q-learning agent against the exact dynamic-programming optimum. Main findings: inventory skew halves PnL dispersion (Sharpe 5.2 → 10.0) but does not address adverse selection, which depends on simultaneous fills and inventory revaluation; and the RL agent's +7.8 paired test reward edge over A-S under informed flow comes mostly from exploiting a simulator mechanic, not from a strategy that transfers.
+![In 2,000 simulated paths, inventory-aware quotes reduced the standard deviation of final P&L from 13.2 to 6.5.](docs/research-cover.png)
 
-Chinese write-up with per-milestone detail: [README.zh-CN.md](README.zh-CN.md).
+[Compare strategies](#core-results) · [Run the experiments](#how-to-reproduce) · [中文说明](README.zh-CN.md)
+
+I compared fixed spreads, Avellaneda–Stoikov quotes and a tabular reinforcement learning agent in a NumPy simulator. With matched average spreads, inventory control cut P&L dispersion roughly in half. The agent's lead over Avellaneda–Stoikov largely disappeared when I changed how the simulator charged for informed fills.
+
+**Try it yourself** — [Quote a market on three dice](https://y1zzy6657.github.io/qt_trainer/#mm) in the browser (Chinese UI), or [see how a forecast affects quotes on BTC trade data](https://github.com/Y1zzy6657/orderflow_ml).
 
 ## Model
 
